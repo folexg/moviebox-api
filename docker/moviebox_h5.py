@@ -1,5 +1,6 @@
 """MovieBox H5 web API client used by the download worker."""
 import json
+import os
 import re
 from pathlib import Path
 from urllib.parse import quote
@@ -182,22 +183,30 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
         safe_name = re.sub(r"[^A-Za-z0-9._ -]+", "", title).strip(" .") or "movie"
         suffix = ".mp4"
         output = target_dir / f"{safe_name}{f' S{season:02d}E{episode:02d}' if subject_type == 'tv_series' else ''}{suffix}"
-        # MovieBox's media CDN rejects browser-style requests from server
-        # clients. Use the Android app's media User-Agent and media Accept
-        # header, matching the request profile accepted by the CDN relay.
-        media_headers = {
-            "User-Agent": (
-                "com.community.oneroom/50020044 (Linux; U; Android 13; en_US; "
-                "23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)"
-            ),
-            "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
-        }
-        headers = {
-            **media_headers,
-            "Referer": referer,
-            "Origin": player_domain,
-        }
-        async with client.stream("GET", stream_url, headers=headers) as video:
+        # Prefer the separately hosted relay when configured. Keep direct
+        # CDN access as the default until the relay has passed a real byte test.
+        relay_url = os.getenv("MEDIA_RELAY_URL", "").strip()
+        relay_token = os.getenv("MEDIA_RELAY_TOKEN", "").strip()
+        if relay_url and relay_token:
+            request_url = relay_url.rstrip("/") + "/"
+            request_headers = {"Authorization": f"Bearer {relay_token}"}
+            request_params = {"url": stream_url}
+        else:
+            request_url = stream_url
+            request_headers = {
+                "User-Agent": (
+                    "com.community.oneroom/50020044 (Linux; U; Android 13; en_US; "
+                    "23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)"
+                ),
+                "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
+                "Referer": referer,
+                "Origin": player_domain,
+            }
+            request_params = None
+
+        async with client.stream(
+            "GET", request_url, headers=request_headers, params=request_params
+        ) as video:
             if video.status_code != 200:
                 error_body = (await video.aread()).decode("utf-8", errors="replace")[:500]
                 upgrade = video.headers.get("upgrade", "")
