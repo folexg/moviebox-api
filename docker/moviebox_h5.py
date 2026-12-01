@@ -203,8 +203,15 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
                 upgrade = video.headers.get("upgrade", "")
                 content_type = video.headers.get("content-type", "")
                 server = video.headers.get("server", "")
+                # Report only the CDN hostname, never the signed URL or its query token.
+                try:
+                    requested_host = httpx.URL(stream_url).host
+                    final_host = video.url.host
+                except Exception:
+                    requested_host = final_host = "unknown"
                 raise RuntimeError(
                     f"MovieBox video server returned HTTP {video.status_code}; "
+                    f"requested_host={requested_host!r}; final_host={final_host!r}; "
                     f"upgrade={upgrade!r}; content_type={content_type!r}; "
                     f"server={server!r}; body={error_body!r}"
                 )
