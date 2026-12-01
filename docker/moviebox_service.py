@@ -14,6 +14,7 @@ from typing import Any, Literal
 import uuid
 
 from fastapi import FastAPI, HTTPException, Security, status
+from fastapi.responses import FileResponse
 from fastapi.security.api_key import APIKeyHeader
 import pydantic
 from pydantic import BaseModel, Field
@@ -354,6 +355,7 @@ def create_job(command: list[str], timeout: int) -> dict[str, Any]:
             "stderr": "",
             "json": None,
             "error": None,
+            "download_dir": command[command.index("-d") + 1] if "-d" in command else None,
         }
         jobs[job_id] = job
     try:
@@ -505,6 +507,7 @@ def series_details(payload: DetailsRequest) -> dict[str, Any]:
 
 @app.post("/movies/download", dependencies=[Security(verify_api_key)])
 def movie_download(payload: MovieDownloadRequest) -> dict[str, Any]:
+    payload.download_dir = ensure_dir(str(DOWNLOAD_ROOT / "jobs" / uuid.uuid4().hex))
     return sync_or_background(
         movie_download_command(payload), payload.timeout, payload.background
     )
@@ -512,6 +515,7 @@ def movie_download(payload: MovieDownloadRequest) -> dict[str, Any]:
 
 @app.post("/series/download", dependencies=[Security(verify_api_key)])
 def series_download(payload: SeriesDownloadRequest) -> dict[str, Any]:
+    payload.download_dir = ensure_dir(str(DOWNLOAD_ROOT / "jobs" / uuid.uuid4().hex))
     return sync_or_background(
         series_download_command(payload), payload.timeout, payload.background
     )
@@ -531,3 +535,42 @@ def get_job(job_id: str) -> dict[str, Any]:
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+@app.get("/jobs/{job_id}/file", dependencies=[Security(verify_api_key)])
+def download_job_file(job_id: str) -> FileResponse:
+    with jobs_lock:
+        job = jobs.get(job_id)
+        job_snapshot = dict(job) if job else None
+    if not job_snapshot:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job_snapshot.get("status") != "succeeded":
+        raise HTTPException(status_code=409, detail="Download is not ready yet.")
+
+    raw_dir = job_snapshot.get("download_dir")
+    if not raw_dir:
+        raise HTTPException(status_code=404, detail="No download folder is associated with this job.")
+    download_dir = Path(raw_dir).resolve()
+    try:
+        download_dir.relative_to(DOWNLOAD_ROOT)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Invalid download location.")
+
+    allowed_extensions = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
+    files = [
+        candidate for candidate in download_dir.rglob("*")
+        if candidate.is_file() and candidate.suffix.lower() in allowed_extensions
+    ]
+    if not files:
+        raise HTTPException(status_code=404, detail="The completed job did not produce a video file.")
+    selected = max(files, key=lambda candidate: candidate.stat().st_mtime)
+    try:
+        selected.resolve().relative_to(download_dir)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Invalid downloaded file path.")
+    return FileResponse(
+        path=selected,
+        filename=selected.name,
+        media_type="application/octet-stream",
+        content_disposition_type="attachment",
+    )
