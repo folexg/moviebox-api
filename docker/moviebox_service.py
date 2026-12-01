@@ -313,6 +313,19 @@ def parse_first_json(text: str) -> Any | None:
 
 
 def run_moviebox(args: list[str], timeout: int) -> dict[str, Any]:
+    if args and args[0] == "moviebox-h5":
+        from moviebox_h5 import download_title
+        def value(flag: str, default: str = "") -> str:
+            return args[args.index(flag) + 1] if flag in args else default
+        return asyncio.run(download_title(
+            title=value("--title"),
+            year=int(value("--year", "0")),
+            quality=value("--quality", "1080p"),
+            subject_type=value("--type", "movies"),
+            season=int(value("--season", "1")),
+            episode=int(value("--episode", "1")),
+            download_dir=value("-d"),
+        ))
     completed = subprocess.run(
         args,
         cwd=str(DOWNLOAD_ROOT),
@@ -508,17 +521,23 @@ def series_details(payload: DetailsRequest) -> dict[str, Any]:
 @app.post("/movies/download", dependencies=[Security(verify_api_key)])
 def movie_download(payload: MovieDownloadRequest) -> dict[str, Any]:
     payload.download_dir = ensure_dir(str(DOWNLOAD_ROOT / "jobs" / uuid.uuid4().hex))
-    return sync_or_background(
-        movie_download_command(payload), payload.timeout, payload.background
-    )
+    command = [
+        "moviebox-h5", "--title", payload.title, "--year", str(payload.year),
+        "--quality", payload.quality, "--type", "movies", "-d", payload.download_dir,
+    ]
+    return sync_or_background(command, payload.timeout, payload.background)
 
 
 @app.post("/series/download", dependencies=[Security(verify_api_key)])
 def series_download(payload: SeriesDownloadRequest) -> dict[str, Any]:
     payload.download_dir = ensure_dir(str(DOWNLOAD_ROOT / "jobs" / uuid.uuid4().hex))
-    return sync_or_background(
-        series_download_command(payload), payload.timeout, payload.background
-    )
+    command = [
+        "moviebox-h5", "--title", payload.title, "--year", str(payload.year),
+        "--quality", payload.quality, "--type", "tv_series",
+        "--season", str(payload.season), "--episode", str(payload.episode),
+        "-d", payload.download_dir,
+    ]
+    return sync_or_background(command, payload.timeout, payload.background)
 
 
 @app.get("/jobs", dependencies=[Security(verify_api_key)])
