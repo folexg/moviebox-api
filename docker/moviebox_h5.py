@@ -76,6 +76,30 @@ async def _api_get(client, path, token):
     return response.json(), token
 
 
+async def probe_h5(title: str) -> dict:
+    async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
+        token = await _fresh_token(client)
+        response = await client.post(
+            f"{API_BASE}/subject/search?host={HOST}",
+            headers={**BASE_HEADERS, "Authorization": f"Bearer {token}"},
+            json={"keyword": title, "page": 1, "perPage": 5},
+        )
+        if response.status_code != 200:
+            raise RuntimeError(f"MovieBox search failed: HTTP {response.status_code}: {response.text[:300]}")
+        data = response.json().get("data") or {}
+        items = data.get("items") or data.get("list") or []
+        return {
+            "guest_token": "acquired",
+            "search_status": "ok",
+            "result_count": len(items),
+            "results": [
+                {"title": item.get("title"), "year": item.get("releaseDate"),
+                 "subject_id": item.get("subjectId"), "detail_path": item.get("detailPath")}
+                for item in items[:5]
+            ],
+        }
+
+
 async def download_title(title: str, year: int, quality: str, subject_type: str,
                          season: int, episode: int, download_dir: str) -> dict:
     timeout = httpx.Timeout(180, connect=20)
