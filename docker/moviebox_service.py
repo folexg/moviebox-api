@@ -504,6 +504,14 @@ def sync_or_background(
 def health() -> dict[str, Any]:
     return {"status": "ok"}
 
+@app.get("/diagnostics/h5", dependencies=[Security(verify_api_key)])
+async def h5_diagnostic(title: str = "The Matrix"):
+    from moviebox_h5 import probe_h5
+    try:
+        return await probe_h5(title)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
 
 @app.post("/movies/details", dependencies=[Security(verify_api_key)])
 def movie_details(payload: DetailsRequest) -> dict[str, Any]:
