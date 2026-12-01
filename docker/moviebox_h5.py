@@ -190,7 +190,15 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
         }
         async with client.stream("GET", stream_url, headers=headers) as video:
             if video.status_code != 200:
-                raise RuntimeError(f"MovieBox video server returned HTTP {video.status_code}")
+                error_body = (await video.aread()).decode("utf-8", errors="replace")[:500]
+                upgrade = video.headers.get("upgrade", "")
+                content_type = video.headers.get("content-type", "")
+                server = video.headers.get("server", "")
+                raise RuntimeError(
+                    f"MovieBox video server returned HTTP {video.status_code}; "
+                    f"upgrade={upgrade!r}; content_type={content_type!r}; "
+                    f"server={server!r}; body={error_body!r}"
+                )
             content_length = int(video.headers.get("content-length") or 0)
             written = 0
             with output.open("wb") as handle:
