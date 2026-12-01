@@ -1,0 +1,6 @@
+name = "folexplay-media-relay"
+main = "worker.js"
+compatibility_date = "2026-11-30"
+
+[observability]
+enabled = true
