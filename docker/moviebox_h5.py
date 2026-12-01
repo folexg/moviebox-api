@@ -114,7 +114,27 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
             f"/subject/play?subjectId={quote(subject_id)}&se={se}&ep={ep}"
             f"&detailPath={quote(detail_path, safe='')}&host={HOST}"
         )
-        play_data, token = await _api_get(client, play_path, token)
+        play_response = await client.get(
+            f"{API_BASE}{play_path}",
+            headers={
+                **PLAYER_HEADERS,
+                "Referer": referer,
+                "Authorization": f"Bearer {token}",
+            },
+        )
+        if play_response.status_code in (400, 401):
+            token = await _fresh_token(client)
+            play_response = await client.get(
+                f"{API_BASE}{play_path}",
+                headers={
+                    **PLAYER_HEADERS,
+                    "Referer": referer,
+                    "Authorization": f"Bearer {token}",
+                },
+            )
+        if play_response.status_code != 200:
+            raise RuntimeError(f"MovieBox playback request failed: HTTP {play_response.status_code}: {play_response.text[:300]}")
+        play_data = play_response.json()
         media = play_data.get("data") or {}
         if not media.get("hasResource"):
             raise RuntimeError("MovieBox found the title, but no playable resource is available for that episode")
