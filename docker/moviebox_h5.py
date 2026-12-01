@@ -192,6 +192,11 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
             ),
             "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
         }
+        headers = {
+            **media_headers,
+            "Referer": referer,
+            "Origin": player_domain,
+        }
         async with client.stream("GET", stream_url, headers=headers) as video:
             if video.status_code != 200:
                 error_body = (await video.aread()).decode("utf-8", errors="replace")[:500]
