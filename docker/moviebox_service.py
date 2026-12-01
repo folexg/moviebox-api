@@ -1,75 +1,279 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import inspect
 import json
 import os
-import subprocess
-import uuid
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from pathlib import Path
+import re
+import secrets
+import subprocess
 from threading import Lock
 from typing import Any, Literal
+import uuid
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Security, status
+from fastapi.security.api_key import APIKeyHeader
+import pydantic
 from pydantic import BaseModel, Field
 
+API_KEY = os.getenv("MOVIEBOX_API_KEY", "").strip()
+if not API_KEY:
+    raise RuntimeError(
+        "CRITICAL: MOVIEBOX_API_KEY environment variable is not set. Refusing startup."
+    )
 
-DOWNLOAD_ROOT = Path(os.getenv("MOVIEBOX_DOWNLOAD_ROOT", "/downloads"))
-MAX_WORKERS = int(os.getenv("MOVIEBOX_MAX_WORKERS", "2"))
-DEFAULT_TIMEOUT = int(os.getenv("MOVIEBOX_TIMEOUT", "7200"))
+try:
+    MAX_WORKERS = int(os.getenv("MOVIEBOX_MAX_WORKERS", "2"))
+    if not (1 <= MAX_WORKERS <= 64):
+        raise ValueError("MOVIEBOX_MAX_WORKERS must be between 1 and 64.")
+except Exception as e:
+    raise RuntimeError(f"Invalid MOVIEBOX_MAX_WORKERS configuration: {e}")
+
+try:
+    DEFAULT_TIMEOUT = int(os.getenv("MOVIEBOX_TIMEOUT", "7200"))
+    if not (10 <= DEFAULT_TIMEOUT <= 86400):
+        raise ValueError("MOVIEBOX_TIMEOUT must be between 10 and 86400 seconds.")
+except Exception as e:
+    raise RuntimeError(f"Invalid MOVIEBOX_TIMEOUT configuration: {e}")
+
+DOWNLOAD_ROOT = Path(os.getenv("MOVIEBOX_DOWNLOAD_ROOT", "/downloads")).resolve()
+DOWNLOAD_ROOT.mkdir(parents=True, exist_ok=True)
+CLEANUP_INTERVAL_SECONDS = float(os.getenv("MOVIEBOX_CLEANUP_INTERVAL", "300"))
 
 executor = ThreadPoolExecutor(max_workers=MAX_WORKERS)
 jobs: dict[str, dict[str, Any]] = {}
 jobs_lock = Lock()
 
-app = FastAPI(
-    title="Moviebox API Service",
-    version="0.1.0",
-    description="HTTP wrapper around moviebox-api CLI for ARR orchestrators.",
-)
+SUBJECT_TYPE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
+QUALITY_RE = re.compile(r"^[A-Za-z0-9]{1,16}$")
+
+
+if hasattr(pydantic, "field_validator"):
+    def _before_validator(*fields: str):
+        def decorator(fn):
+            return pydantic.field_validator(*fields, mode="before")(classmethod(fn))
+        return decorator
+else:
+    def _before_validator(*fields: str):
+        return pydantic.validator(*fields, pre=True, allow_reuse=True)
+
+
+def _validate_safe_arg(value: Any, field_name: str, max_len: int = 200) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string.")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} cannot be empty.")
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field_name} exceeds maximum length of {max_len}.")
+    if cleaned.startswith("-"):
+        raise ValueError(f"{field_name} cannot start with '-' (CLI flag injection prohibited).")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError(f"{field_name} contains invalid control characters.")
+    return cleaned
+
+
+def cleanup_old_jobs() -> None:
+    now = datetime.now(timezone.utc)
+    with jobs_lock:
+        to_delete = []
+        for job_id, job in jobs.items():
+            if job["status"] in ("succeeded", "failed") and job.get("ended_at"):
+                try:
+                    ended_at = datetime.fromisoformat(job["ended_at"])
+                    if (now - ended_at).total_seconds() > 86400:
+                        to_delete.append(job_id)
+                except Exception:
+                    pass
+        for jid in to_delete:
+            del jobs[jid]
+
+
+async def periodic_job_cleanup() -> None:
+    while True:
+        try:
+            await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
+            cleanup_old_jobs()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
+
+async def _start_background_tasks(target_app: FastAPI) -> None:
+    global executor
+    if getattr(executor, "_shutdown", False):
+        executor = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+    cleanup_task = asyncio.create_task(periodic_job_cleanup())
+    target_app.state.cleanup_task = cleanup_task
+
+
+async def _stop_background_tasks(target_app: FastAPI) -> None:
+    cleanup_task = getattr(target_app.state, "cleanup_task", None)
+    if cleanup_task is not None:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
+    executor.shutdown(wait=False, cancel_futures=True)
+
+
+@asynccontextmanager
+async def lifespan(target_app: FastAPI):
+    await _start_background_tasks(target_app)
+    try:
+        yield
+    finally:
+        await _stop_background_tasks(target_app)
+
+
+_SUPPORTS_LIFESPAN = "lifespan" in inspect.signature(FastAPI.__init__).parameters
+_app_kwargs: dict[str, Any] = {
+    "title": "Moviebox API Service",
+    "version": "1.0.0",
+    "description": "Secured HTTP wrapper around moviebox-api CLI for orchestrators.",
+}
+if _SUPPORTS_LIFESPAN:
+    _app_kwargs["lifespan"] = lifespan
+
+app = FastAPI(**_app_kwargs)
+
+if not _SUPPORTS_LIFESPAN:
+    @app.on_event("startup")
+    async def _on_startup() -> None:
+        await _start_background_tasks(app)
+
+    @app.on_event("shutdown")
+    async def _on_shutdown() -> None:
+        await _stop_background_tasks(app)
+
+API_KEY_NAME = "X-API-Key"
+api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=True)
+
+
+async def verify_api_key(api_key: str = Security(api_key_header)) -> str:
+    try:
+        client_bytes = api_key.encode("utf-8")
+        server_bytes = API_KEY.encode("utf-8")
+    except UnicodeEncodeError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API Key encoding",
+        )
+    if not secrets.compare_digest(client_bytes, server_bytes):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing API Key",
+        )
+    return api_key
 
 
 class DetailsRequest(BaseModel):
-    title: str = Field(min_length=1)
-    year: int = 0
+    title: str = Field(min_length=1, max_length=200)
+    year: int = Field(default=0, ge=0, le=2100)
     subject_type: str = "all"
     yes: bool = True
     full: bool = False
-    timeout: int = 90
+    timeout: int = Field(default=90, ge=5, le=600)
+
+    @_before_validator("title")
+    def _validate_title(cls, v: Any) -> str:
+        return _validate_safe_arg(v, "title", max_len=200)
+
+    @_before_validator("subject_type")
+    def _validate_subject_type(cls, v: Any) -> str:
+        cleaned = _validate_safe_arg(v, "subject_type", max_len=32)
+        if not SUBJECT_TYPE_RE.fullmatch(cleaned):
+            raise ValueError("Invalid subject_type format.")
+        return cleaned
 
 
 class MovieDownloadRequest(BaseModel):
-    title: str = Field(min_length=1)
-    year: int = 0
+    title: str = Field(min_length=1, max_length=200)
+    year: int = Field(default=0, ge=0, le=2100)
     subject_type: str = "movies"
     quality: str = "720p"
     dub: str = "Original"
     languages: list[str] = Field(default_factory=lambda: ["English"])
-    download_dir: str = "/downloads/movies"
-    caption_dir: str = "/downloads/subtitles"
+    download_dir: str = Field(default_factory=lambda: str(DOWNLOAD_ROOT / "movies"), max_length=512)
+    caption_dir: str = Field(default_factory=lambda: str(DOWNLOAD_ROOT / "subtitles"), max_length=512)
     caption: bool = True
     ignore_missing_caption: bool = True
     test: bool = False
     background: bool = True
-    timeout: int = DEFAULT_TIMEOUT
+    timeout: int = Field(default=DEFAULT_TIMEOUT, ge=10, le=86400)
+
+    @_before_validator("title")
+    def _validate_title(cls, v: Any) -> str:
+        return _validate_safe_arg(v, "title", max_len=200)
+
+    @_before_validator("subject_type")
+    def _validate_subject_type(cls, v: Any) -> str:
+        cleaned = _validate_safe_arg(v, "subject_type", max_len=32)
+        if not SUBJECT_TYPE_RE.fullmatch(cleaned):
+            raise ValueError("Invalid subject_type format.")
+        return cleaned
+
+    @_before_validator("quality")
+    def _validate_quality(cls, v: Any) -> str:
+        cleaned = _validate_safe_arg(v, "quality", max_len=16)
+        if not QUALITY_RE.fullmatch(cleaned):
+            raise ValueError("Invalid quality format.")
+        return cleaned
+
+    @_before_validator("dub")
+    def _validate_dub(cls, v: Any) -> str:
+        return _validate_safe_arg(v, "dub", max_len=64)
+
+    @_before_validator("languages")
+    def _validate_languages(cls, v: Any) -> list[str]:
+        if not isinstance(v, list) or len(v) > 10:
+            raise ValueError("languages must be a list of at most 10 items.")
+        return [_validate_safe_arg(lang, "language", max_len=64) for lang in v]
 
 
 class SeriesDownloadRequest(BaseModel):
-    title: str = Field(min_length=1)
-    year: int = 0
-    season: int = Field(default=1, ge=1)
-    episode: int = Field(default=1, ge=1)
-    limit: int = 1
+    title: str = Field(min_length=1, max_length=200)
+    year: int = Field(default=0, ge=0, le=2100)
+    season: int = Field(default=1, ge=1, le=100)
+    episode: int = Field(default=1, ge=1, le=1000)
+    limit: int = Field(default=1, ge=1, le=1000)
     quality: str = "720p"
     dub: str = "Original"
     languages: list[str] = Field(default_factory=lambda: ["English"])
-    download_dir: str = "/downloads/series"
-    caption_dir: str = "/downloads/subtitles"
+    download_dir: str = Field(default_factory=lambda: str(DOWNLOAD_ROOT / "series"), max_length=512)
+    caption_dir: str = Field(default_factory=lambda: str(DOWNLOAD_ROOT / "subtitles"), max_length=512)
     format: Literal["standard", "group", "struct"] = "standard"
     caption: bool = True
     ignore_missing_caption: bool = True
     auto_mode: bool = False
     test: bool = False
     background: bool = True
-    timeout: int = DEFAULT_TIMEOUT
+    timeout: int = Field(default=DEFAULT_TIMEOUT, ge=10, le=86400)
+
+    @_before_validator("title")
+    def _validate_title(cls, v: Any) -> str:
+        return _validate_safe_arg(v, "title", max_len=200)
+
+    @_before_validator("quality")
+    def _validate_quality(cls, v: Any) -> str:
+        cleaned = _validate_safe_arg(v, "quality", max_len=16)
+        if not QUALITY_RE.fullmatch(cleaned):
+            raise ValueError("Invalid quality format.")
+        return cleaned
+
+    @_before_validator("dub")
+    def _validate_dub(cls, v: Any) -> str:
+        return _validate_safe_arg(v, "dub", max_len=64)
+
+    @_before_validator("languages")
+    def _validate_languages(cls, v: Any) -> list[str]:
+        if not isinstance(v, list) or len(v) > 10:
+            raise ValueError("languages must be a list of at most 10 items.")
+        return [_validate_safe_arg(lang, "language", max_len=64) for lang in v]
 
 
 def utc_now() -> str:
@@ -77,9 +281,19 @@ def utc_now() -> str:
 
 
 def ensure_dir(path: str) -> str:
+    if not path or any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
+        raise HTTPException(status_code=400, detail="Invalid directory path.")
     resolved = Path(path)
     if not resolved.is_absolute():
         resolved = DOWNLOAD_ROOT / resolved
+    resolved = resolved.resolve(strict=False)
+    try:
+        resolved.relative_to(DOWNLOAD_ROOT)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid path: traversal outside download root is prohibited.",
+        )
     resolved.mkdir(parents=True, exist_ok=True)
     return str(resolved)
 
@@ -119,23 +333,35 @@ def run_moviebox(args: list[str], timeout: int) -> dict[str, Any]:
 
 
 def create_job(command: list[str], timeout: int) -> dict[str, Any]:
+    cleanup_old_jobs()
     job_id = uuid.uuid4().hex
-    job = {
-        "id": job_id,
-        "status": "queued",
-        "command": command,
-        "created_at": utc_now(),
-        "started_at": None,
-        "ended_at": None,
-        "exit_code": None,
-        "stdout": "",
-        "stderr": "",
-        "json": None,
-        "error": None,
-    }
     with jobs_lock:
+        active_count = sum(1 for j in jobs.values() if j["status"] in ("queued", "running"))
+        if active_count >= MAX_WORKERS * 4:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many active/queued background jobs. Please retry later.",
+            )
+        job = {
+            "id": job_id,
+            "status": "queued",
+            "command": command,
+            "created_at": utc_now(),
+            "started_at": None,
+            "ended_at": None,
+            "exit_code": None,
+            "stdout": "",
+            "stderr": "",
+            "json": None,
+            "error": None,
+        }
         jobs[job_id] = job
-    executor.submit(run_job, job_id, command, timeout)
+    try:
+        executor.submit(run_job, job_id, command, timeout)
+    except Exception:
+        with jobs_lock:
+            jobs.pop(job_id, None)
+        raise
     return job
 
 
@@ -161,7 +387,7 @@ def run_job(job_id: str, command: list[str], timeout: int) -> None:
 
 
 def details_command(payload: DetailsRequest) -> list[str]:
-    command = ["moviebox-v3", "item-details", payload.title, "-s", payload.subject_type]
+    command = ["moviebox-v3", "item-details", "-s", payload.subject_type]
     if payload.year:
         command += ["-y", str(payload.year)]
     if payload.yes:
@@ -169,6 +395,7 @@ def details_command(payload: DetailsRequest) -> list[str]:
     command.append("-J")
     if payload.full:
         command.append("-F")
+    command += ["--", payload.title]
     return command
 
 
@@ -178,7 +405,6 @@ def movie_download_command(payload: MovieDownloadRequest) -> list[str]:
     command = [
         "moviebox-v3",
         "download-movie",
-        payload.title,
         "-s",
         payload.subject_type,
         "-q",
@@ -201,6 +427,7 @@ def movie_download_command(payload: MovieDownloadRequest) -> list[str]:
         command.append("-I")
     if payload.test:
         command.append("-T")
+    command += ["--", payload.title]
     return command
 
 
@@ -210,7 +437,6 @@ def series_download_command(payload: SeriesDownloadRequest) -> list[str]:
     command = [
         "moviebox-v3",
         "download-series",
-        payload.title,
         "-s",
         str(payload.season),
         "-e",
@@ -241,6 +467,7 @@ def series_download_command(payload: SeriesDownloadRequest) -> list[str]:
         command.append("-A")
     if payload.test:
         command.append("-T")
+    command += ["--", payload.title]
     return command
 
 
@@ -260,47 +487,44 @@ def sync_or_background(
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "download_root": str(DOWNLOAD_ROOT),
-        "max_workers": MAX_WORKERS,
-    }
+    return {"status": "ok"}
 
 
-@app.post("/movies/details")
+@app.post("/movies/details", dependencies=[Security(verify_api_key)])
 def movie_details(payload: DetailsRequest) -> dict[str, Any]:
     if not payload.subject_type or payload.subject_type == "all":
         payload.subject_type = "movies"
     return sync_or_background(details_command(payload), payload.timeout, False)
 
 
-@app.post("/series/details")
+@app.post("/series/details", dependencies=[Security(verify_api_key)])
 def series_details(payload: DetailsRequest) -> dict[str, Any]:
     payload.subject_type = "tv_series"
     return sync_or_background(details_command(payload), payload.timeout, False)
 
 
-@app.post("/movies/download")
+@app.post("/movies/download", dependencies=[Security(verify_api_key)])
 def movie_download(payload: MovieDownloadRequest) -> dict[str, Any]:
     return sync_or_background(
         movie_download_command(payload), payload.timeout, payload.background
     )
 
 
-@app.post("/series/download")
+@app.post("/series/download", dependencies=[Security(verify_api_key)])
 def series_download(payload: SeriesDownloadRequest) -> dict[str, Any]:
     return sync_or_background(
         series_download_command(payload), payload.timeout, payload.background
     )
 
 
-@app.get("/jobs")
+@app.get("/jobs", dependencies=[Security(verify_api_key)])
 def list_jobs() -> dict[str, Any]:
+    cleanup_old_jobs()
     with jobs_lock:
         return {"jobs": list(jobs.values())}
 
 
-@app.get("/jobs/{job_id}")
+@app.get("/jobs/{job_id}", dependencies=[Security(verify_api_key)])
 def get_job(job_id: str) -> dict[str, Any]:
     with jobs_lock:
         job = jobs.get(job_id)

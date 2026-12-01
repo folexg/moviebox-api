@@ -18,7 +18,7 @@ Search, discover, download, and stream movies & TV series with subtitles
 
 ## Features
 
-* **Multi-Version Support** : Access multiple API versions (`v1`, `v2`, `v3`) for different provider services
+* **Multi-Version Support** : Access multiple API versions (\`v1\`, \`v2\`, \`v3\`) for different provider services
 * **Download Movies & TV Series** : High-quality downloads with multiple resolution options
 * **Subtitle Support** : Download subtitles in multiple languages
 * **Direct Streaming** : Stream via MPV or VLC without downloading (CLI only)
@@ -31,23 +31,23 @@ Search, discover, download, and stream movies & TV series with subtitles
 
 ### CLI (for end users)
 
-```sh
+\`\`\`sh
 uv tool install 'moviebox-api[cli]'
-```
+\`\`\`
 
 ### Base package (for developers)
 
-```sh
+\`\`\`sh
 uv add moviebox-api
-```
+\`\`\`
 
 ### Termux (Android)
 
-```sh
+\`\`\`sh
 pip install moviebox-api --no-deps
 pip install 'pydantic==2.9.2'
 pip install rich click bs4 httpx throttlebuster
-```
+\`\`\`
 
 ### Media Players (optional, required for streaming)
 
@@ -56,7 +56,7 @@ To stream content directly without downloading, install [MPV](https://mpv.io/ins
 <details>
 <summary>Linux</summary>
 
-```sh
+\`\`\`sh
 # Ubuntu/Debian
 sudo apt install mpv
 
@@ -65,15 +65,15 @@ sudo dnf install mpv
 
 # Arch Linux
 sudo pacman -S mpv
-```
+\`\`\`
 </details>
 
 <details>
 <summary>macOS</summary>
 
-```sh
+\`\`\`sh
 brew install mpv
-```
+\`\`\`
 </details>
 
 <details>
@@ -86,7 +86,7 @@ Download from [mpv.io/installation](https://mpv.io/installation/).
 
 ### Command Line
 
-```sh
+\`\`\`sh
 # Download a movie
 moviebox v2 download-movie "Avatar"
 
@@ -98,11 +98,11 @@ moviebox v2 download-movie "Avatar" --stream-via mpv
 
 # Stream with specific audio dub
 moviebox v3 download-series "Money Heist" --dub "English" -X vlc
-```
+\`\`\`
 
 ### Python API
 
-```python
+\`\`\`python
 from moviebox_api.v1 import MovieAuto
 import asyncio
 
@@ -113,7 +113,7 @@ async def main():
     print(f"Subtitle: {subtitle_file.saved_to}")
 
 asyncio.run(main())
-```
+\`\`\`
 
 ## [Usage](https://moviebox-api-docs.netlify.app/)
 
@@ -122,56 +122,54 @@ This is just a brief usage information. For more details visit official docs - [
 <details open>
 <summary><h3>Command Line Interface</h3></summary>
 
-```sh
+\`\`\`sh
 moviebox v2 --help
-```
+\`\`\`
 
 | Command | Description |
 |-|-|
-| `download-movie` | Search, download, or stream movies, anime, music, and educational content |
-| `download-series` | Search and download or stream TV series |
-| `homepage-content` | Show contents displayed on the landing page |
-| `item-details` | Show details of a particular movie or TV series |
-| `mirror-hosts` | Discover available Moviebox mirror hosts |
-
-
+| \`download-movie\` | Search, download, or stream movies, anime, music, and educational content |
+| \`download-series\` | Search and download or stream TV series |
+| \`homepage-content\` | Show contents displayed on the landing page |
+| \`item-details\` | Show details of a particular movie or TV series |
+| \`mirror-hosts\` | Discover available Moviebox mirror hosts |
 
 #### Downloading Movies
 
 **Basic usage:**
-```sh
+\`\`\`sh
 moviebox v2 download-movie "Avatar"
 moviebox-v3 download-movie "avengers endgame" 
-```
+\`\`\`
 
 **Common options:**
-```sh
+\`\`\`sh
 moviebox v2 download-movie "Avatar" --quality 1080p
 moviebox v2 download-movie "Avatar" --year 2009
 moviebox v2 download-movie "Avatar" --dir ~/Movies
 moviebox v2 download-movie "Avatar" --no-caption
 moviebox v2 download-movie "Avatar" --yes
-```
+\`\`\`
 
 | Option | Description |
 |-|-|
-| `-y, --year` | Filter by release year |
-| `-q, --quality` | Video quality: `best`, `1080p`, `720p`, `480p`, `360p`, `worst` |
-| `-d, --dir` | Download directory |
-| `-x, --language` | Subtitle language (default: English) |
-| `--no-caption` | Skip subtitle download |
-| `-Y, --yes` | Auto-confirm without prompts |
+| \`-y, --year\` | Filter by release year |
+| \`-q, --quality\` | Video quality: \`best\`, \`1080p\`, \`720p\`, \`480p\`, \`360p\`, \`worst\` |
+| \`-d, --dir\` | Download directory |
+| \`-x, --language\` | Subtitle language (default: English) |
+| \`--no-caption\` | Skip subtitle download |
+| \`-Y, --yes\` | Auto-confirm without prompts |
 
 #### Downloading TV Series
 
 **Basic usage:**
-```sh
+\`\`\`sh
 moviebox v2 download-series "Game of Thrones" -s 1 -e 1
 moviebox-v3 download-series "A Knight of the Seven Kingdoms"
-```
+\`\`\`
 
 **Multiple episodes:**
-```sh
+\`\`\`sh
 # Download 5 episodes starting from S01E01
 moviebox v2 download-series "Game of Thrones" -s 1 -e 1 -l 5
 
@@ -180,24 +178,24 @@ moviebox v2 download-series "Game of Thrones" -s 1 -e 1 -l 100
 
 # Download all remaining seasons
 moviebox v2 download-series "Merlin" -s 1 -e 1 --auto-mode
-```
+\`\`\`
 
 | Option | Description |
 |-|-|
-| `-s, --season` | Season number (required) |
-| `-e, --episode` | Starting episode number (required) |
-| `-l, --limit` | Number of episodes to download (default: 1) |
-| `-q, --quality` | Video quality |
-| `-x, --language` | Subtitle language |
-| `--no-caption` | Skip subtitles |
-| `-Y, --yes` | Auto-confirm |
-| `-A, --auto-mode` | Download all remaining seasons when `--limit` is 1 |
+| \`-s, --season\` | Season number (required) |
+| \`-e, --episode\` | Starting episode number (required) |
+| \`-l, --limit\` | Number of episodes to download (default: 1) |
+| \`-q, --quality\` | Video quality |
+| \`-x, --language\` | Subtitle language |
+| \`--no-caption\` | Skip subtitles |
+| \`-Y, --yes\` | Auto-confirm |
+| \`-A, --auto-mode\` | Download all remaining seasons when \`--limit\` is 1 |
 
 #### Streaming via Media Players
 
 Stream content directly without downloading (requires MPV or VLC):
 
-```sh
+\`\`\`sh
 # Stream a movie
 moviebox v2 download-movie "Avatar" --stream-via vlc
 
@@ -209,13 +207,13 @@ moviebox v2 download-series "Game of Thrones" -s 1 -e 1 --stream-via vlc
 
 # Stream with specific quality
 moviebox v2 download-series "Breaking Bad" -s 1 -e 1 --stream-via vlc --quality 1080p
-```
+\`\`\`
 
-Streaming requires the `moviebox-api[cli]` installation and MPV or VLC installed on the system. Temporary files are cleaned up automatically.
+Streaming requires the \`moviebox-api[cli]\` installation and MPV or VLC installed on the system. Temporary files are cleaned up automatically.
 
 ### Command Shortcuts
 
-```sh
+\`\`\`sh
 # Full form
 python -m moviebox_api v2 download-movie "Avatar"
 
@@ -223,39 +221,39 @@ python -m moviebox_api v2 download-movie "Avatar"
 movebox v2 download-movie "Avatar"
 movebox-v2 download-movie "Avatar"
 movebox-v1 download-movie "Avatar"
-```
+\`\`\`
 
 ### Episode Organization
 
 **Group format** - episodes organized into season subfolders:
 
-```sh
+\`\`\`sh
 moviebox v2 download-series Merlin -s 1 -e 1 --auto-mode --format group
-```
+\`\`\`
 
-```
+\`\`\`
 Merlin (2009)/
   S1/
     Merlin S1E1.mp4
     Merlin S1E2.mp4
   S2/
     Merlin S2E1.mp4
-```
+\`\`\`
 
 **Struct format** - hierarchical directory structure using episode numbers as filenames:
 
-```sh
+\`\`\`sh
 moviebox v2 download-series Merlin -s 1 -e 1 --auto-mode --format struct
-```
+\`\`\`
 
-```
+\`\`\`
 Merlin (2009)/
   S1/
     E1.mp4
     E2.mp4
   S2/
     E1.mp4
-```
+\`\`\`
 
 </details>
 
@@ -264,7 +262,7 @@ Merlin (2009)/
 
 #### Simple Auto-Download
 
-```python
+\`\`\`python
 from moviebox_api.v1 import MovieAuto
 import asyncio
 
@@ -275,28 +273,28 @@ async def main():
     print(f"Subtitle saved to: {subtitle_file.saved_to}")
 
 asyncio.run(main())
-```
+\`\`\`
 
 #### Download with Progress Tracking
 
-```python
+\`\`\`python
 from moviebox_api.v1 import DownloadTracker, MovieAuto
 import asyncio
 
 async def progress_callback(progress: DownloadTracker):
     percent = (progress.downloaded_size / progress.expected_size) * 100
-    print(f"[{percent:.2f}%] Downloading {progress.saved_to.name}", end="\r")
+    print(f"[{percent:.2f}%] Downloading {progress.saved_to.name}", end="\\r")
 
 async def main():
     auto = MovieAuto(tasks=1)
     await auto.run("Avatar", progress_hook=progress_callback)
 
 asyncio.run(main())
-```
+\`\`\`
 
 #### Download with Manual Confirmation
 
-```python
+\`\`\`python
 from moviebox_api.v1.cli import Downloader
 import asyncio
 
@@ -307,11 +305,11 @@ async def main():
     print(f"Subtitles: {subtitle_files}")
 
 asyncio.run(main())
-```
+\`\`\`
 
 #### Download TV Series Episodes
 
-```python
+\`\`\`python
 from moviebox_api.v1.cli import Downloader
 import asyncio
 
@@ -327,11 +325,11 @@ async def main():
     print(f"Downloaded episodes: {episodes_map}")
 
 asyncio.run(main())
-```
+\`\`\`
 
 #### Custom Configuration
 
-```python
+\`\`\`python
 from moviebox_api.v1 import MovieAuto
 import asyncio
 
@@ -344,7 +342,7 @@ async def main():
     movie_file, subtitle_file = await auto.run("Avatar")
 
 asyncio.run(main())
-```
+\`\`\`
 
 #### Further Examples
 
@@ -357,19 +355,19 @@ asyncio.run(main())
 
 h5.aoneroom.com has ~~[multiple mirror hosts](https://github.com/Simatwa/moviebox-api/issues/27)~~. To use a specific mirror:
 
-```sh
+\`\`\`sh
 # v1
 export MOVIEBOX_API_HOST="h5.aoneroom.com"
 
 # v2
 export MOVIEBOX_API_HOST_V2="h5-api.aoneroom.com"
-```
+\`\`\`
 
 Discover available mirrors:
 
-```sh
+\`\`\`sh
 moviebox v1 mirror-hosts
-```
+\`\`\`
 
 ## Alternatives
 
@@ -398,3 +396,22 @@ moviebox v1 mirror-hosts
 </div>
 
 <div align="center">Made with ❤️ </div>
+
+## Production Deployment on Render
+
+This service can be deployed securely as a standalone Docker Web Service on Render.
+
+### Environment Variables
+See \`.env.example\` for all supported variables:
+- \`MOVIEBOX_API_KEY\`: Required shared secret API key (service refuses startup if missing or empty).
+- \`MOVIEBOX_DOWNLOAD_ROOT\`: Root path for downloaded media and subprocess working directory (default: \`/downloads\`; created automatically on startup).
+- \`MOVIEBOX_MAX_WORKERS\`: Maximum concurrent worker threads, validated between \`1\` and \`64\` (default: \`2\`).
+- \`MOVIEBOX_TIMEOUT\`: Subprocess timeout in seconds, validated between \`10\` and \`86400\` (default: \`7200\`).
+- \`PORT\`: Automatically provided by Render (\`docker/entrypoint.sh\` binds Uvicorn to \`0.0.0.0:$PORT\`).
+
+### Security Controls
+- All sensitive endpoints (\`/movies/details\`, \`/series/details\`, \`/movies/download\`, \`/series/download\`, \`/jobs\`, \`/jobs/{job_id}\`) require the \`X-API-Key\` header matching \`MOVIEBOX_API_KEY\`, verified via constant-time UTF-8 \`secrets.compare_digest()\`.
+- \`/health\` is public and unauthenticated, returning only \`{"status": "ok"}\`.
+- Path containment (\`ensure_dir\`) uses \`Path.resolve(strict=False)\` and \`Path.relative_to(DOWNLOAD_ROOT)\` to prevent directory traversal and symlink escapes.
+- User-controlled CLI arguments (\`title\`, \`subject_type\`, \`quality\`, \`dub\`, \`languages\`) reject leading \`-\` flags and control characters, and positional titles are separated with \`--\`.
+- Background jobs use an atomic concurrency cap (\`MAX_WORKERS * 4\`, returning HTTP \`429\` when full) and a FastAPI lifespan background task that periodically prunes completed/failed jobs older than 24 hours without interrupting running jobs.
