@@ -182,7 +182,12 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
         safe_name = re.sub(r"[^A-Za-z0-9._ -]+", "", title).strip(" .") or "movie"
         suffix = ".mp4"
         output = target_dir / f"{safe_name}{f' S{season:02d}E{episode:02d}' if subject_type == 'tv_series' else ''}{suffix}"
-        headers = {**PLAYER_HEADERS, "Referer": referer}
+        headers = {
+            **PLAYER_HEADERS,
+            "Referer": referer,
+            "Origin": player_domain,
+            "Accept": "*/*",
+        }
         async with client.stream("GET", stream_url, headers=headers) as video:
             if video.status_code != 200:
                 raise RuntimeError(f"MovieBox video server returned HTTP {video.status_code}")
