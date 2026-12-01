@@ -182,11 +182,15 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
         safe_name = re.sub(r"[^A-Za-z0-9._ -]+", "", title).strip(" .") or "movie"
         suffix = ".mp4"
         output = target_dir / f"{safe_name}{f' S{season:02d}E{episode:02d}' if subject_type == 'tv_series' else ''}{suffix}"
-        headers = {
-            **PLAYER_HEADERS,
-            "Referer": referer,
-            "Origin": player_domain,
-            "Accept": "*/*",
+        # MovieBox's media CDN rejects browser-style requests from server
+        # clients. Use the Android app's media User-Agent and media Accept
+        # header, matching the request profile accepted by the CDN relay.
+        media_headers = {
+            "User-Agent": (
+                "com.community.oneroom/50020044 (Linux; U; Android 13; en_US; "
+                "23078RKD5C; Build/TQ2A.230405.003; Cronet/135.0.7012.3)"
+            ),
+            "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.8",
         }
         async with client.stream("GET", stream_url, headers=headers) as video:
             if video.status_code != 200:
