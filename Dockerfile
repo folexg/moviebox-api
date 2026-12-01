@@ -19,6 +19,7 @@ RUN python -m pip install --upgrade pip \
     && mkdir -p /downloads
 
 COPY docker/moviebox_service.py /app/moviebox_service.py
+COPY docker/moviebox_h5.py /app/moviebox_h5.py
 COPY docker/entrypoint.sh /usr/local/bin/moviebox-entrypoint
 
 RUN chmod +x /usr/local/bin/moviebox-entrypoint
