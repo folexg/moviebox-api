@@ -204,33 +204,40 @@ async def download_title(title: str, year: int, quality: str, subject_type: str,
             }
             request_params = None
 
-        async with client.stream(
-            "GET", request_url, headers=request_headers, params=request_params
-        ) as video:
-            if video.status_code != 200:
-                error_body = (await video.aread()).decode("utf-8", errors="replace")[:500]
-                upgrade = video.headers.get("upgrade", "")
-                content_type = video.headers.get("content-type", "")
-                server = video.headers.get("server", "")
-                # Report only the CDN hostname, never the signed URL or its query token.
-                try:
-                    requested_host = httpx.URL(stream_url).host
-                    final_host = video.url.host
-                except Exception:
-                    requested_host = final_host = "unknown"
-                raise RuntimeError(
-                    f"MovieBox video server returned HTTP {video.status_code}; "
-                    f"requested_host={requested_host!r}; final_host={final_host!r}; "
-                    f"upgrade={upgrade!r}; content_type={content_type!r}; "
-                    f"server={server!r}; body={error_body!r}"
-                )
-            content_length = int(video.headers.get("content-length") or 0)
-            written = 0
-            with output.open("wb") as handle:
-                async for chunk in video.aiter_bytes(1024 * 1024):
-                    if chunk:
-                        handle.write(chunk)
-                        written += len(chunk)
+        # The CDN has returned HTTP 426 to the HTTP/1.1 downloader. Negotiate
+        # HTTP/2 via ALPN for the media transfer; httpx falls back to HTTP/1.1
+        # automatically when the upstream does not advertise HTTP/2.
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=True, http2=True
+        ) as media_client:
+            async with media_client.stream(
+                "GET", request_url, headers=request_headers, params=request_params
+            ) as video:
+                if video.status_code != 200:
+                    error_body = (await video.aread()).decode("utf-8", errors="replace")[:500]
+                    upgrade = video.headers.get("upgrade", "")
+                    content_type = video.headers.get("content-type", "")
+                    server = video.headers.get("server", "")
+                    # Report only hostnames and protocol metadata, never signed URLs.
+                    try:
+                        requested_host = httpx.URL(stream_url).host
+                        final_host = video.url.host
+                    except Exception:
+                        requested_host = final_host = "unknown"
+                    raise RuntimeError(
+                        f"MovieBox video server returned HTTP {video.status_code}; "
+                        f"requested_host={requested_host!r}; final_host={final_host!r}; "
+                        f"http_version={video.http_version!r}; upgrade={upgrade!r}; "
+                        f"content_type={content_type!r}; server={server!r}; "
+                        f"body={error_body!r}"
+                    )
+                content_length = int(video.headers.get("content-length") or 0)
+                written = 0
+                with output.open("wb") as handle:
+                    async for chunk in video.aiter_bytes(1024 * 1024):
+                        if chunk:
+                            handle.write(chunk)
+                            written += len(chunk)
         if written < 1_000_000:
             output.unlink(missing_ok=True)
             raise RuntimeError(f"Resolved stream was suspiciously small ({written} bytes); refusing to mark it complete")
