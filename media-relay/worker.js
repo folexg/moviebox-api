@@ -27,7 +27,7 @@ function copyResponseHeaders(source) {
     "content-type", "content-length", "content-range",
     "accept-ranges", "last-modified", "etag", "cache-control",
   ]) {
-    const value = source.headers.get(name);
+    const value = source.get(name);
     if (value) headers.set(name, value);
   }
   headers.set("Cache-Control", "no-store");
